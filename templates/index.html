@@ -1,0 +1,847 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cloud Index Hub — 多网盘元数据索引中心</title>
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("hub_theme");
+        var dark = saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.dataset.theme = dark ? "dark" : "light";
+      } catch (_e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="/static/app.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <div>
+          <h1 class="brand-title">Cloud Index Hub</h1>
+          <p class="brand-sub">多网盘 / 多账号只读元数据索引与重复分析</p>
+        </div>
+      </div>
+
+      <nav class="nav-tabs" id="mainNav" aria-label="主导航">
+        <button type="button" class="nav-tab active" data-view="overview">账号全景</button>
+        <button type="button" class="nav-tab" data-view="browse">目录浏览</button>
+        <button type="button" class="nav-tab" data-view="search">关键词搜索</button>
+        <button type="button" class="nav-tab" data-view="analytics">资产分析</button>
+        <button type="button" class="nav-tab" data-view="duplicates">重复对比</button>
+        <button type="button" class="nav-tab" data-view="settings">网关与账号</button>
+      </nav>
+
+      <div class="topbar-actions">
+        <button type="button" id="btnTopUpdateBadge" class="update-pill hidden" title="发现新版本，点击查看详情与升级">新版本</button>
+        <span id="globalScanBadge" class="status-pill status-idle">空闲</span>
+        <button type="button" id="btnThemeToggle" class="btn btn-secondary btn-sm" title="切换浅色/深色主题">深色</button>
+        <button type="button" id="btnGlobalRefresh" class="btn btn-secondary btn-sm">刷新</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="main-container">
+    <!-- 1. 账号全景 -->
+    <section id="view-overview" class="view-panel active">
+      <div class="panel-header">
+        <div>
+          <h2>账号全景总览</h2>
+          <p class="muted">按网盘平台聚合展示索引统计、风控冷却状态与增量重扫控制</p>
+        </div>
+        <div class="overview-header-right">
+          <div id="overviewSummaryStats" class="summary-chips"></div>
+          <button type="button" id="btnOpenAddDriveWizard" class="btn btn-primary btn-sm">
+            + 添加网盘账号
+          </button>
+          <button type="button" id="btnOverviewGoSettings" class="btn btn-secondary btn-sm">
+            高级设置
+          </button>
+        </div>
+      </div>
+      <div id="overviewRoot" class="overview-root">
+        <div class="empty-state">加载中…</div>
+      </div>
+    </section>
+
+    <!-- 2. 目录浏览 -->
+    <section id="view-browse" class="view-panel">
+      <div class="browse-layout">
+        <aside class="browse-sidebar">
+          <div class="sidebar-title">网盘账号</div>
+          <div id="browseAccountList" class="account-list"></div>
+        </aside>
+
+        <div class="browse-main">
+          <div class="browse-toolbar">
+            <div id="browseBreadcrumbs" class="breadcrumbs"></div>
+            <div class="browse-toolbar-actions">
+              <button type="button" id="btnRescanCurrentDir" class="btn btn-primary btn-sm">
+                重扫当前目录
+              </button>
+            </div>
+          </div>
+
+          <form id="browseSearchForm" class="inline-search-bar">
+            <input
+              type="search"
+              id="browseSearchInput"
+              class="input"
+              placeholder="在当前账号内搜索文件名或路径…"
+              autocomplete="off"
+            />
+            <label class="checkbox-label">
+              <input type="checkbox" id="chkBrowseCurrentDirOnly" checked />
+              <span>仅当前目录</span>
+            </label>
+            <label class="checkbox-label">
+              <input type="checkbox" id="chkBrowseKeepQuery" />
+              <span>切号复用关键词</span>
+            </label>
+            <button type="submit" class="btn btn-secondary btn-sm">号内搜索</button>
+            <button type="button" id="btnBrowseClearSearch" class="btn btn-ghost btn-sm hidden">
+              返回目录
+            </button>
+          </form>
+
+          <div id="browseMetaBar" class="meta-bar"></div>
+
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>名称</th>
+                  <th class="col-size">大小</th>
+                  <th class="col-time">修改时间 (UTC)</th>
+                  <th class="col-actions">操作</th>
+                </tr>
+              </thead>
+              <tbody id="browseRows">
+                <tr><td colspan="4" class="empty-cell">请选择左侧账号</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div id="browsePager" class="pager hidden">
+            <button type="button" id="btnBrowseLoadMore" class="btn btn-secondary btn-sm">
+              加载更多
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. 关键词搜索 -->
+    <section id="view-search" class="view-panel">
+      <div class="panel-header">
+        <div>
+          <h2>全局关键词搜索</h2>
+          <p class="muted">支持中英文子串（FTS5 trigram + 短词自动降级）、账号与目录前缀限定</p>
+        </div>
+      </div>
+
+      <form id="globalSearchForm" class="filter-bar">
+        <input
+          type="search"
+          id="searchQueryInput"
+          class="input input-grow"
+          placeholder="输入文件名或路径关键词（如 周报、dataset.tar.gz）"
+          autocomplete="off"
+        />
+        <select id="searchPlatformSelect" class="select">
+          <option value="">全部平台</option>
+        </select>
+        <select id="searchAccountSelect" class="select">
+          <option value="">全部账号</option>
+        </select>
+        <select id="searchTypeSelect" class="select">
+          <option value="">全部类型</option>
+          <option value="file">仅文件</option>
+          <option value="dir">仅文件夹</option>
+        </select>
+        <select id="searchCategorySelect" class="select">
+          <option value="">全部文件分类</option>
+          <option value="video">视频</option>
+          <option value="image">图片</option>
+          <option value="audio">音频</option>
+          <option value="document">文档</option>
+          <option value="archive">压缩包与镜像</option>
+          <option value="code_app">程序与代码</option>
+          <option value="other">其他文件</option>
+        </select>
+        <input
+          type="text"
+          id="searchPrefixInput"
+          class="input"
+          placeholder="目录前缀（可选）"
+        />
+        <button type="submit" class="btn btn-primary">搜索</button>
+      </form>
+
+      <div id="searchMetaBar" class="meta-bar"></div>
+
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>名称与路径</th>
+              <th class="col-account">平台 / 账号</th>
+              <th class="col-size">大小</th>
+              <th class="col-time">修改时间 (UTC)</th>
+              <th class="col-actions">操作</th>
+            </tr>
+          </thead>
+          <tbody id="searchRows">
+            <tr><td colspan="5" class="empty-cell">输入关键词或选择筛选条件后点击搜索</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div id="searchPager" class="pager hidden">
+        <button type="button" id="btnSearchLoadMore" class="btn btn-secondary btn-sm">
+          加载更多
+        </button>
+      </div>
+    </section>
+
+    <!-- 3.5 资产分析（可视化图表 + 大文件排行榜） -->
+    <section id="view-analytics" class="view-panel">
+      <div class="panel-header">
+        <div>
+          <h2>资产分析与大文件排行</h2>
+          <p class="muted">可视化洞察各网盘容量占用、文件类型分布，一键定位最占空间的大文件</p>
+        </div>
+        <div id="analyticsSummaryChips" class="summary-chips"></div>
+      </div>
+
+      <form id="analyticsFilterForm" class="filter-bar" style="margin-bottom: 14px;">
+        <select id="analyticsPlatformSelect" class="select">
+          <option value="">全部平台</option>
+        </select>
+        <select id="analyticsAccountSelect" class="select">
+          <option value="">全部账号</option>
+        </select>
+        <select id="analyticsCategorySelect" class="select">
+          <option value="">全部文件分类</option>
+          <option value="video">视频</option>
+          <option value="image">图片</option>
+          <option value="audio">音频</option>
+          <option value="document">文档</option>
+          <option value="archive">压缩包与镜像</option>
+          <option value="code_app">程序与代码</option>
+          <option value="other">其他文件</option>
+        </select>
+        <select id="analyticsTopLimitSelect" class="select">
+          <option value="50" selected>大文件 Top 50</option>
+          <option value="100">大文件 Top 100</option>
+          <option value="200">大文件 Top 200</option>
+        </select>
+        <button type="submit" class="btn btn-primary btn-sm">刷新分析</button>
+      </form>
+
+      <div class="charts-grid">
+        <article class="settings-card chart-card">
+          <div class="chart-card-head">
+            <h3>文件类型空间占比</h3>
+            <span class="muted">点击分类项可筛选下方大文件榜</span>
+          </div>
+          <div id="categoryChartBox" class="donut-layout">
+            <div class="empty-state">加载中…</div>
+          </div>
+        </article>
+
+        <article class="settings-card chart-card">
+          <div class="chart-card-head">
+            <h3>各网盘账号容量分布</h3>
+            <span class="muted">按已索引文件总大小降序</span>
+          </div>
+          <div id="accountChartBox" class="bar-chart-list">
+            <div class="empty-state">加载中…</div>
+          </div>
+        </article>
+      </div>
+
+      <article class="settings-card" style="margin-top: 14px;">
+        <div class="chart-card-head">
+          <h3>常见扩展名占用 Top 12</h3>
+        </div>
+        <div id="topExtensionsBox" class="ext-chip-list"></div>
+      </article>
+
+      <article class="settings-card" style="margin-top: 14px;">
+        <div class="chart-card-head">
+          <h3>跨网盘大文件排行榜</h3>
+          <span id="largeFilesMeta" class="muted"></span>
+        </div>
+        <div class="table-wrap" style="margin-top: 10px;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th class="col-rank">#</th>
+                <th>文件名称与路径</th>
+                <th class="col-account">平台 / 账号</th>
+                <th class="col-size-bar">文件大小</th>
+                <th class="col-time">修改时间 (UTC)</th>
+                <th class="col-actions-wide">操作</th>
+              </tr>
+            </thead>
+            <tbody id="analyticsLargeRows">
+              <tr><td colspan="6" class="empty-cell">加载中…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+
+    <!-- 4. 重复对比 -->
+    <section id="view-duplicates" class="view-panel">
+      <div class="panel-header">
+        <div>
+          <h2>重复文件对比</h2>
+          <p class="muted">基于元数据层（文件名 + 精确字节大小）聚合检测冗余空间</p>
+        </div>
+        <div class="dup-header-actions">
+          <button type="button" id="btnDupCollapseAll" class="btn btn-ghost btn-sm">
+            一键收起全部已展开
+          </button>
+          <button type="button" id="btnDupExportClientCsv" class="btn btn-secondary btn-sm">
+            导出当前已加载 CSV
+          </button>
+          <a id="lnkDupExportStreamCsv" class="btn btn-primary btn-sm" href="/api/duplicates/export.csv">
+            流式导出全量 CSV
+          </a>
+        </div>
+      </div>
+
+      <div class="advisory-banner">
+        <strong>参考提示：</strong>“最新 / 建议核查”保留标注仅基于各网盘上报的修改时间启发式计算（部分网盘可能上报上传时间而非原始修改时间）。本系统不会执行任何云端删除操作，请前往网盘核对后再行清理。
+      </div>
+
+      <form id="dupFilterForm" class="filter-bar">
+        <select id="dupMinSizeSelect" class="select">
+          <option value="0">不限大小（>0 B）</option>
+          <option value="102400">≥ 100 KB</option>
+          <option value="1048576" selected>≥ 1 MB</option>
+          <option value="10485760">≥ 10 MB</option>
+          <option value="52428800">≥ 50 MB</option>
+          <option value="104857600">≥ 100 MB</option>
+        </select>
+        <select id="dupPlatformSelect" class="select">
+          <option value="">全部平台</option>
+        </select>
+        <select id="dupScopeSelect" class="select">
+          <option value="cross_account" selected>仅跨账号重复</option>
+          <option value="all">全部重复（含单账号内）</option>
+        </select>
+        <input
+          type="search"
+          id="dupQueryInput"
+          class="input input-grow"
+          placeholder="过滤文件名或路径（可选）"
+        />
+        <label class="checkbox-label">
+          <input type="checkbox" id="chkDupExcludeNoise" checked />
+          <span>排除噪音文件</span>
+        </label>
+        <label class="checkbox-label">
+          <input type="checkbox" id="chkDupOlderOnly" />
+          <span>仅显示较旧副本</span>
+        </label>
+        <button type="submit" class="btn btn-primary">检测重复</button>
+      </form>
+
+      <div id="dupMetaBar" class="meta-bar"></div>
+      <div id="dupList" class="dup-list">
+        <div class="empty-state">点击“检测重复”或切换到此视图自动加载</div>
+      </div>
+
+      <div id="dupPager" class="pager hidden">
+        <button type="button" id="btnDupLoadMore" class="btn btn-secondary btn-sm">
+          加载更多分组
+        </button>
+      </div>
+    </section>
+
+    <!-- 5. 网关与账号配置 -->
+    <section id="view-settings" class="view-panel">
+      <div class="panel-header">
+        <div>
+          <h2>网关与账号配置</h2>
+          <p class="muted">可视化配置 AList 连接信息、一键发现已挂载网盘并管理索引账号（保存后立即热生效，无需重启）</p>
+        </div>
+        <div class="form-actions-inline">
+          <button type="button" id="btnSettingsOpenWizard" class="btn btn-primary btn-sm">
+            + 一键扫码添加网盘
+          </button>
+          <a id="lnkOpenAlistManageTop" class="btn btn-secondary btn-sm" href="http://127.0.0.1:5244/@manage/storages" target="_blank" rel="noopener noreferrer">
+            高级：OpenList 后台 ↗
+          </a>
+        </div>
+      </div>
+
+      <div class="onboarding-steps">
+        <div class="step-pill"><strong>1. 登录挂载网盘</strong>：点击右上角跳转 AList 后台，扫码/OAuth 挂载你的百度、阿里、夸克等网盘账号</div>
+        <div class="step-pill"><strong>2. 连接 AList 网关</strong>：在下方填写 AList 地址与只读账号并点击「测试连接」</div>
+        <div class="step-pill"><strong>3. 导入并开始索引</strong>：点击「从 AList 读取已挂载网盘」一键导入账号，回到账号全景点击「增量重扫」即可</div>
+      </div>
+
+      <div class="settings-stack">
+        <!-- Card 1: AList Gateway -->
+        <article class="settings-card">
+          <div class="settings-card-head">
+            <div>
+              <h3>AList 网关连接</h3>
+              <p class="muted">自动持久化至 <code>.env</code> 并即时更新内存配置；建议使用 AList 只读专用账号</p>
+            </div>
+            <a id="lnkOpenAlistManage" class="btn btn-secondary btn-sm" href="http://127.0.0.1:5244/@manage/storages" target="_blank" rel="noopener noreferrer">
+              前往 AList 挂载管理 ↗
+            </a>
+          </div>
+
+          <form id="gatewaySettingsForm" class="settings-form">
+            <div class="form-grid">
+              <div class="form-field">
+                <label for="gwBaseUrl">AList 服务地址</label>
+                <input type="url" id="gwBaseUrl" class="input" placeholder="http://127.0.0.1:5244" required />
+              </div>
+
+              <div class="form-field">
+                <label for="gwUsername">AList 用户名（只读账号）</label>
+                <input type="text" id="gwUsername" class="input" placeholder="如 readonly_indexer" autocomplete="off" />
+              </div>
+
+              <div class="form-field">
+                <label for="gwPassword">
+                  AList 密码
+                  <span id="gwPasswordStatus" class="badge badge-neutral">未设置</span>
+                </label>
+                <input type="password" id="gwPassword" class="input" placeholder="留空表示保持当前密码不变" autocomplete="new-password" />
+                <label class="checkbox-label small-check">
+                  <input type="checkbox" id="chkGwClearPassword" />
+                  <span>清除已保存密码</span>
+                </label>
+              </div>
+
+              <div class="form-field">
+                <label for="gwToken">
+                  静态 Token（可选，填写后跳过登录）
+                  <span id="gwTokenStatus" class="badge badge-neutral">未设置</span>
+                </label>
+                <input type="password" id="gwToken" class="input" placeholder="留空表示保持当前 Token 不变" autocomplete="off" />
+                <label class="checkbox-label small-check">
+                  <input type="checkbox" id="chkGwClearToken" />
+                  <span>清除已保存 Token</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="form-actions">
+              <button type="button" id="btnTestGateway" class="btn btn-secondary">测试连接</button>
+              <button type="submit" class="btn btn-primary">保存网关配置</button>
+            </div>
+
+            <div id="gatewayTestResult" class="test-result-box hidden"></div>
+          </form>
+        </article>
+
+        <!-- Card 2: Auto-discover mounted drives -->
+        <article class="settings-card">
+          <div class="settings-card-head">
+            <div>
+              <h3>从 AList 自动发现已挂载网盘</h3>
+              <p class="muted">支持管理员 Token 读取完整驱动信息，也兼容只读账号扫描 AList 根目录一级挂载点</p>
+            </div>
+            <div class="form-actions-inline">
+              <button type="button" id="btnDiscoverMounts" class="btn btn-secondary btn-sm">
+                从 AList 读取已挂载网盘
+              </button>
+              <button type="button" id="btnImportSelectedMounts" class="btn btn-primary btn-sm hidden">
+                一键导入所选网盘
+              </button>
+            </div>
+          </div>
+
+          <div id="discoveredMountsBox" class="discover-box">
+            <div class="muted">点击右上角「从 AList 读取已挂载网盘」即可自动列出当前 AList 已登录挂载的所有网盘。</div>
+          </div>
+        </article>
+
+        <!-- Card 2.5: Cloud Drive Auth & Token/Cookie Collapsible Guide -->
+        <article class="settings-card">
+          <details class="guide-accordion">
+            <summary class="guide-summary">
+              <span>各网盘扫码 / Token / Cookie 获取指引（支持微信扫码、QQ 扫码、手机号登录）</span>
+              <span class="badge badge-info">展开查看步骤</span>
+            </summary>
+            <div class="guide-body">
+              <div class="guide-tip">
+                <strong>先明确两点：</strong>
+                ① 上方「AList 用户名/密码」仅是本机 OpenList/AList 自己的管理或只读登录账号，<strong>不是网盘密码</strong>；
+                ② 微信/QQ/手机号登录的网盘均通过 OAuth 授权令牌（<code>refresh_token</code>）或网页 <code>Cookie</code> 挂载；
+                ③ <strong>多账号防串号</strong>：同平台有多个账号时，请用浏览器<strong>无痕/隐私窗口</strong>分别扫码获取凭证，并挂载到不同路径（如 <code>/baidu_1</code>、<code>/baidu_2</code>）。
+              </div>
+
+              <div class="guide-grid">
+                <div class="guide-item">
+                  <h4>1. 百度网盘（Baidu Netdisk）</h4>
+                  <ol>
+                    <li>进入 OpenList/AList 后台 → <strong>存储 → 添加</strong>，驱动选 <code>百度网盘 (Baidu Netdisk)</code>。</li>
+                    <li>挂载路径填如 <code>/baidu_main</code>。</li>
+                    <li>点击 <a href="https://api.oplist.org/" target="_blank" rel="noopener noreferrer">OpenList 官方授权工具 (api.oplist.org) ↗</a>，选择百度网盘并勾选“使用 OpenList 提供的参数”，用<strong>微信扫码 / QQ 扫码 / 手机号</strong>登录授权，复制生成的 <code>refresh_token</code> 填入保存。</li>
+                  </ol>
+                </div>
+
+                <div class="guide-item">
+                  <h4>2. 阿里云盘（Aliyundrive Open）</h4>
+                  <ol>
+                    <li>驱动选择 <code>阿里云盘 Open (Aliyundrive Open)</code>（不要选已废弃旧驱动）。</li>
+                    <li>挂载路径填如 <code>/aliyun_work</code>，根文件夹 ID 填 <code>root</code>。</li>
+                    <li>打开官方 Open 授权页，用阿里云盘 App 扫码或手机号登录，复制 <code>refresh_token</code> 填入保存即可（支持自动续期）。</li>
+                  </ol>
+                </div>
+
+                <div class="guide-item">
+                  <h4>3. 夸克网盘（Quark）</h4>
+                  <ol>
+                    <li>浏览器打开 <a href="https://pan.quark.cn" target="_blank" rel="noopener noreferrer">pan.quark.cn</a>，用微信/手机号/App 扫码登录。</li>
+                    <li>按 <code>F12</code> 打开开发者工具 → 切到 <strong>Network（网络）</strong>，刷新页面后任选一条 <code>sort</code> 或 <code>drive</code> 接口请求。</li>
+                    <li>在 <strong>Request Headers</strong> 中复制整段 <code>Cookie</code>，到 OpenList/AList 添加 <code>夸克 (Quark)</code> 驱动并填入，挂载路径如 <code>/quark_archive</code>。</li>
+                  </ol>
+                </div>
+
+                <div class="guide-item">
+                  <h4>4. 创建只读账号给本系统（推荐）</h4>
+                  <ol>
+                    <li>在 OpenList/AList 后台进入 <strong>用户 → 添加</strong>，新建用户（如 <code>readonly_indexer</code>）并设密码。</li>
+                    <li>基本路径填 <code>/</code>，权限<strong>不勾选</strong>删除、重命名、新建目录、上传等写权限（仅保留只读浏览）。</li>
+                    <li>回到本页顶部填写该只读账号，点击「测试连接」并保存即可。</li>
+                  </ol>
+                </div>
+              </div>
+
+              <div class="guide-footer">
+                详细字段变动与最新官方授权入口，可随时参考：
+                <a href="https://docs.oplist.org/" target="_blank" rel="noopener noreferrer">OpenList 官方文档 ↗</a>
+              </div>
+            </div>
+          </details>
+        </article>
+
+        <!-- Card 3: Configured Accounts CRUD -->
+        <article class="settings-card">
+          <div class="settings-card-head">
+            <div>
+              <h3>已配置网盘账号管理</h3>
+              <p class="muted">修改将自动保存到 <code>accounts.json</code> 并实时刷新全部视图</p>
+            </div>
+            <button type="button" id="btnNewAccount" class="btn btn-primary btn-sm">+ 新增网盘账号</button>
+          </div>
+
+          <form id="accountEditForm" class="account-edit-form hidden">
+            <div class="form-section-title" id="accountFormTitle">新增网盘账号</div>
+            <div class="form-grid">
+              <div class="form-field">
+                <label for="accTag">账号标识 (tag，英文/数字/下划线)</label>
+                <input type="text" id="accTag" class="input" placeholder="如 baidu_main" required />
+              </div>
+              <div class="form-field">
+                <label for="accDisplayName">显示名称</label>
+                <input type="text" id="accDisplayName" class="input" placeholder="如 百度网盘 - 主号" />
+              </div>
+              <div class="form-field">
+                <label for="accPlatform">所属网盘平台</label>
+                <select id="accPlatform" class="select">
+                  <option value="baidu">baidu（百度网盘）</option>
+                  <option value="aliyun">aliyun（阿里云盘）</option>
+                  <option value="quark">quark（夸克网盘）</option>
+                  <option value="115">115（115网盘）</option>
+                  <option value="123pan">123pan（123云盘）</option>
+                  <option value="uc">uc（UC网盘）</option>
+                  <option value="onedrive">onedrive（OneDrive）</option>
+                  <option value="gdrive">gdrive（Google Drive）</option>
+                  <option value="pikpak">pikpak（PikPak）</option>
+                  <option value="other">other（其他）</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label for="accRootPath">AList 挂载路径 (root_path)</label>
+                <input type="text" id="accRootPath" class="input" placeholder="如 /baidu_main" required />
+              </div>
+              <div class="form-field">
+                <label for="accMaxDepth">最大扫描层级</label>
+                <input type="number" id="accMaxDepth" class="input" min="1" max="64" value="12" />
+              </div>
+              <div class="form-field">
+                <label for="accExcludePaths">排除目录路径（每行一条，可选）</label>
+                <textarea id="accExcludePaths" class="textarea" rows="2" placeholder="/baidu_main/回收站&#10;/baidu_main/.git"></textarea>
+              </div>
+            </div>
+            <div class="form-actions">
+              <label class="checkbox-label">
+                <input type="checkbox" id="accEnabled" checked />
+                <span>启用此账号</span>
+              </label>
+              <button type="submit" class="btn btn-primary btn-sm">保存账号</button>
+              <button type="button" id="btnCancelAccountForm" class="btn btn-ghost btn-sm">取消</button>
+            </div>
+          </form>
+
+          <div class="table-wrap" style="margin-top: 12px;">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>账号标识 / 名称</th>
+                  <th>平台</th>
+                  <th>挂载路径</th>
+                  <th>深度 / 状态</th>
+                  <th class="col-actions">操作</th>
+                </tr>
+              </thead>
+              <tbody id="settingsAccountsRows">
+                <tr><td colspan="5" class="empty-cell">加载中…</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </article>
+
+        <!-- Card 4: Periodic Auto-Rescan Scheduler -->
+        <article class="settings-card">
+          <div class="settings-card-head">
+            <div>
+              <h3>定时自动增量重扫</h3>
+              <p class="muted">服务运行期间按设定周期自动增量刷新云盘索引（配置实时热生效，持久化至 <code>data/scheduler.json</code>）</p>
+            </div>
+            <button type="button" id="btnRunSchedulerNow" class="btn btn-secondary btn-sm">
+              立即执行一次
+            </button>
+          </div>
+
+          <form id="schedulerSettingsForm" class="settings-form">
+            <div class="form-grid">
+              <div class="form-field">
+                <label class="checkbox-label" style="margin-top: 8px;">
+                  <input type="checkbox" id="schEnabled" />
+                  <span>开启定时自动增量重扫</span>
+                </label>
+                <label class="checkbox-label small-check">
+                  <input type="checkbox" id="schForceRefresh" />
+                  <span>穿透 AList 缓存（force_refresh，上游请求会增多）</span>
+                </label>
+              </div>
+
+              <div class="form-field">
+                <label for="schType">执行周期模式</label>
+                <select id="schType" class="select">
+                  <option value="daily">每天固定时间</option>
+                  <option value="weekly">每周固定星期与时间</option>
+                  <option value="interval">每隔 N 小时</option>
+                </select>
+              </div>
+
+              <div class="form-field hidden" id="schIntervalWrap">
+                <label for="schIntervalHours">间隔小时数（1 ~ 168）</label>
+                <input type="number" id="schIntervalHours" class="input" min="1" max="168" value="24" />
+              </div>
+
+              <div class="form-field hidden" id="schWeekdayWrap">
+                <label for="schWeekday">每周执行日</label>
+                <select id="schWeekday" class="select">
+                  <option value="0">周一</option>
+                  <option value="1">周二</option>
+                  <option value="2">周三</option>
+                  <option value="3">周四</option>
+                  <option value="4">周五</option>
+                  <option value="5">周六</option>
+                  <option value="6">周日</option>
+                </select>
+              </div>
+
+              <div class="form-field" id="schTimeWrap">
+                <label for="schDailyTime">执行时间（本机时间 HH:MM）</label>
+                <input type="time" id="schDailyTime" class="input" value="03:00" />
+              </div>
+            </div>
+
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary btn-sm">保存定时设置</button>
+              <span id="schedulerStatusText" class="muted"></span>
+            </div>
+          </form>
+        </article>
+
+        <!-- 6. 软件版本与自动更新 -->
+        <article class="card settings-card">
+          <div class="card-head-row">
+            <div>
+              <h3>软件版本与自动更新 <span id="updCurrentVerBadge" class="badge badge-neutral">v-</span></h3>
+              <p class="muted">对接 GitHub Releases（或自定义静态清单）检测新版，自动下载并校验 SHA-256 后静默覆盖升级</p>
+            </div>
+            <div class="form-actions-inline">
+              <button type="button" id="btnCheckUpdate" class="btn btn-primary btn-sm">检查更新</button>
+              <button type="button" id="btnOpenUpdateModal" class="btn btn-secondary btn-sm hidden">查看新版本</button>
+            </div>
+          </div>
+
+          <form id="updaterSettingsForm" class="settings-form">
+            <div class="form-grid">
+              <div class="form-field">
+                <label for="updManifestUrl">更新清单地址（latest.json）</label>
+                <input
+                  type="url"
+                  id="updManifestUrl"
+                  class="input"
+                  placeholder="https://github.com/PengzhanH/cloud-index-hub/releases/latest/download/latest.json"
+                  required
+                />
+              </div>
+
+              <div class="form-field">
+                <label for="updMirrorPrefix">可选 GitHub 加速镜像前缀（留空直连/走系统代理）</label>
+                <input
+                  type="text"
+                  id="updMirrorPrefix"
+                  class="input"
+                  placeholder="例如：https://gh-proxy.com/（可选）"
+                />
+              </div>
+            </div>
+
+            <label class="checkbox-label" style="margin-top: 10px;">
+              <input type="checkbox" id="updAutoCheck" checked />
+              <span>启动软件时后台静默检查更新</span>
+            </label>
+
+            <div class="form-actions">
+              <button type="submit" class="btn btn-secondary btn-sm">保存更新设置</button>
+              <span id="updaterStatusText" class="muted"></span>
+            </div>
+          </form>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
+  <!-- One-Click Add Cloud Drive Wizard Modal -->
+  <div id="addDriveModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="addDriveModalTitle">
+    <div class="modal-dialog">
+      <div class="modal-head">
+        <div>
+          <h3 id="addDriveModalTitle">一键登录添加网盘账号</h3>
+          <p class="muted">软件自动完成独立沙盒授权、后台挂载校验与首次索引扫描，全程免复制粘贴</p>
+        </div>
+        <button type="button" id="btnCloseAddDriveModal" class="btn btn-ghost btn-sm" aria-label="关闭">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="wizard-label">选择要登录的网盘（账号名与挂载路径自动分配）</div>
+        <div id="wizardPlatformGrid" class="wizard-platform-grid">
+          <button type="button" class="platform-choice active" data-platform="baidu">
+            <span class="platform-choice-name">百度网盘</span>
+            <span class="platform-choice-desc">直达微信 / QQ / 手机号扫码登录</span>
+          </button>
+          <button type="button" class="platform-choice" data-platform="aliyun">
+            <span class="platform-choice-name">阿里云盘</span>
+            <span class="platform-choice-desc">直达阿里云盘扫码 / 手机号登录</span>
+          </button>
+          <button type="button" class="platform-choice" data-platform="quark">
+            <span class="platform-choice-name">夸克网盘</span>
+            <span class="platform-choice-desc">直达扫码登录，自动提取凭证</span>
+          </button>
+        </div>
+
+        <div class="wizard-primary-box">
+          <button type="button" id="btnWizardStartAuto" class="btn btn-primary btn-lg">
+            登录并自动添加
+          </button>
+          <button type="button" id="btnWizardCancelAuth" class="btn btn-danger hidden">
+            取消等待
+          </button>
+          <p class="muted" style="margin-top: 6px;">
+            点击后跳过全部中间参数页，<strong>直达网盘官方登录/扫码界面</strong>；默认使用 OpenList 官方参数，隐私沙盒隔离绝不串号。
+          </p>
+        </div>
+
+        <div id="wizardStatusBox" class="test-result-box hidden"></div>
+
+        <details class="wizard-manual-details">
+          <summary>备用：已有 Refresh Token / Cookie，直接手动粘贴自动挂载</summary>
+          <form id="wizardManualForm" style="margin-top: 10px;">
+            <div class="form-field">
+              <label for="wizardManualCred">粘贴 Refresh Token（百度/阿里）或 Cookie（夸克）</label>
+              <textarea id="wizardManualCred" class="textarea" rows="2" placeholder="粘贴后点击下方按钮，软件仍会自动完成 OpenList 挂载、验证与首次扫描"></textarea>
+            </div>
+            <div class="form-actions">
+              <button type="submit" class="btn btn-secondary btn-sm">自动挂载并扫描</button>
+            </div>
+          </form>
+        </details>
+      </div>
+    </div>
+  </div>
+
+  <!-- Desktop Window Close Confirmation Modal -->
+  <div id="closeConfirmModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="closeConfirmTitle">
+    <div class="modal-dialog" style="max-width: 440px;">
+      <div class="modal-head">
+        <div>
+          <h3 id="closeConfirmTitle">关闭窗口</h3>
+          <p class="muted">请选择是要最小化到系统托盘，还是直接退出整个工具</p>
+        </div>
+        <button type="button" id="btnCloseConfirmDismiss" class="btn btn-ghost btn-sm" aria-label="取消">✕</button>
+      </div>
+      <div class="modal-body">
+        <p style="margin: 0 0 16px; font-size: 13px; color: var(--text);">
+          • <strong>最小化到托盘</strong>：窗口隐藏至右下角系统托盘，后台服务与定时重扫继续运行，右键托盘图标可随时显示主界面、打开设置或退出。<br />
+          • <strong>直接退出</strong>：立即关闭主界面与内置网关服务，彻底退出整个工具。
+        </p>
+        <div class="form-actions" style="justify-content: flex-end; margin-top: 8px;">
+          <button type="button" id="btnCloseCancel" class="btn btn-ghost">取消</button>
+          <button type="button" id="btnCloseMinimizeTray" class="btn btn-primary">最小化到托盘</button>
+          <button type="button" id="btnCloseDirectQuit" class="btn btn-danger">直接退出</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- In-App Software Update Modal -->
+  <div id="updateModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="updateModalTitle">
+    <div class="modal-dialog" style="max-width: 520px;">
+      <div class="modal-head">
+        <div>
+          <h3 id="updateModalTitle">发现新版本</h3>
+          <p id="updateModalSubtitle" class="muted">正在读取版本信息…</p>
+        </div>
+        <button type="button" id="btnCloseUpdateModal" class="btn btn-ghost btn-sm" aria-label="关闭">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <div id="updateReleaseNotes" class="update-notes-box">暂无更新说明</div>
+
+        <div id="updateProgressWrap" class="update-progress-wrap hidden">
+          <div class="update-progress-track">
+            <div id="updateProgressFill" class="update-progress-fill" style="width: 0%;"></div>
+          </div>
+          <div id="updateProgressText" class="muted" style="font-size: 12px; margin-top: 6px;">准备下载…</div>
+        </div>
+
+        <div id="updateModalMessage" class="test-result-box hidden"></div>
+
+        <div class="form-actions" style="justify-content: flex-end; margin-top: 16px;">
+          <button type="button" id="btnUpdateLater" class="btn btn-ghost">稍后再说</button>
+          <button type="button" id="btnUpdateCancelDownload" class="btn btn-danger hidden">取消下载</button>
+          <button type="button" id="btnUpdateStartDownload" class="btn btn-primary">立即下载更新</button>
+          <button type="button" id="btnUpdateApplyNow" class="btn btn-primary hidden">立即安装并重启</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/utils.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.env
+accounts.json
+data/
+logs/
+build/
+dist/
+release/
+openlist/
+*.log
+Typora_Hook_Log.txt
